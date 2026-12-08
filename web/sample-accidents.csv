@@ -1,0 +1,6 @@
+ts,lat,lon,severity,road,area,vehicles,weather
+2026-11-02 08:40,13.0102,80.2205,Serious,GST Road,Guindy,3,Clear
+2026-11-03 19:15,13.0700,80.1945,Minor,Jawaharlal Nehru Salai,Koyambedu,2,Rain
+2026-11-05 18:05,12.9670,80.2430,Fatal,Rajiv Gandhi Salai (OMR),Perungudi,4,Clear
+2026-11-08 09:30,13.0360,80.2455,Minor,Anna Salai (Mount Road),Teynampet,2,Overcast
+2026-11-12 20:10,13.0110,80.2130,Serious,Velachery Main Road,Velachery,3,Clear

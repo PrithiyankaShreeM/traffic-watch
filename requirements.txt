@@ -1,0 +1,13 @@
+# Required for the camera and vehicle counting
+numpy>=1.24
+opencv-python-headless>=4.8
+
+# Optional: real object detection and tracking. Without it the app still
+# counts vehicles with OpenCV motion detection.
+# ultralytics>=8.2
+
+# Optional: the small Streamlit viewer (streamlit_app.py). The main dashboard
+# in web/ needs nothing from this section.
+# streamlit>=1.33
+# folium>=0.16
+# pandas>=2.0

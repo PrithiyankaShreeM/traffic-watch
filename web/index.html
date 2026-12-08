@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Traffic Watch · Chennai</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="shell">
+
+  <!-- sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 7h9M4 12h6M4 17h11" />
+          <circle cx="17.5" cy="7" r="2.2" />
+          <circle cx="14.5" cy="17" r="2.2" />
+        </svg>
+      </div>
+      <div class="brand-text">
+        <strong>Traffic Watch</strong>
+        <span>Chennai roads</span>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item is-active" data-view="overview">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 3 5.5v15L9 18l6 3 6-2.5v-15L15 6 9 3Z"/><path d="M9 3v15M15 6v15"/></svg>
+        <span>Overview</span>
+      </button>
+      <button class="nav-item" data-view="road">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3 7 21M14 3l3 18M12 6v2M12 11v2M12 16v2"/></svg>
+        <span>Roads &amp; camera</span>
+      </button>
+      <button class="nav-item" data-view="accidents">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5M12 17v.6"/></svg>
+        <span>Accidents</span>
+      </button>
+      <button class="nav-item" data-view="method">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M8 15V9M12 15V6M16 15v-4"/></svg>
+        <span>How it works</span>
+      </button>
+      <button class="nav-item" data-view="data">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3Z"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+        <span>Data</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="live-row">
+        <span class="live-dot" id="live-dot"></span>
+        <span id="live-text">Connecting…</span>
+      </div>
+      <p class="sidebar-note">Roads uses OpenStreetMap. Place names and road lines are approximate.</p>
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ================= OVERVIEW ================= -->
+    <section class="view is-active" id="view-overview">
+      <header class="page-head">
+        <div>
+          <h1>Traffic now</h1>
+          <p class="sub" id="overview-sub">Reading the latest counts from every camera.</p>
+        </div>
+        <div class="head-actions">
+          <span class="stamp" id="overview-stamp">—</span>
+          <button class="btn btn-ghost" id="refresh-overview">Refresh</button>
+        </div>
+      </header>
+
+      <div class="stat-row" id="overview-stats"></div>
+
+      <div class="overview-grid">
+        <div class="card map-card">
+          <div class="card-head">
+            <div>
+              <h2>Road map</h2>
+              <p class="hint">Coloured lines show the latest level on each road.</p>
+            </div>
+            <div class="toggles" id="map-toggles">
+              <button class="chip is-on" data-layer="roads">Traffic</button>
+              <button class="chip is-on" data-layer="cameras">Cameras</button>
+              <button class="chip is-on" data-layer="hotspots">Accidents</button>
+            </div>
+          </div>
+          <div id="map" class="map"></div>
+          <div class="map-hint" id="map-hint">
+            <span class="live-dot"></span>
+            <span id="map-hint-text">Checking for a live camera…</span>
+          </div>
+          <div class="map-legend">
+            <span class="legend-item"><i class="dot dot-l"></i>Light</span>
+            <span class="legend-item"><i class="dot dot-m"></i>Moderate</span>
+            <span class="legend-item"><i class="dot dot-h"></i>Heavy</span>
+            <span class="legend-item"><i class="dot dot-none"></i>No data yet</span>
+            <span class="legend-item legend-sep"><i class="ring"></i>Accident spot</span>
+          </div>
+        </div>
+
+        <div class="rail">
+          <div class="card">
+            <div class="card-head tight">
+              <h2>Alerts</h2>
+              <span class="pill-count" id="alert-count">0</span>
+            </div>
+            <ul class="alert-list" id="alert-list"></ul>
+          </div>
+
+          <div class="card">
+            <div class="card-head tight">
+              <h2>Watch next</h2>
+              <span class="hint" id="watch-hint">—</span>
+            </div>
+            <ul class="watch-list" id="watch-list"></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Every road</h2>
+            <p class="hint">Click a road to open its camera and prediction.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="roads-table">
+            <thead>
+              <tr>
+                <th>Road</th><th class="num">Vehicles</th><th>Level</th>
+                <th class="num">Chance of heavy next</th><th>Updated</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ROAD / CAMERA ================= -->
+    <section class="view" id="view-road">
+      <header class="page-head">
+        <div>
+          <h1>Roads &amp; camera</h1>
+          <p class="sub">Count vehicles on one road, then watch the chain guess what comes next.</p>
+        </div>
+        <div class="head-actions">
+          <label class="select-wrap">
+            <span>Road</span>
+            <select id="road-select"></select>
+          </label>
+        </div>
+      </header>
+
+      <div class="road-grid">
+        <div class="card camera-card">
+          <div class="card-head">
+            <div>
+              <h2>Camera</h2>
+              <p class="hint" id="camera-road-name">—</p>
+            </div>
+            <span class="status-pill" id="camera-status">Idle</span>
+          </div>
+
+          <div class="video-frame" id="video-frame">
+            <img id="camera-still" alt="Camera view" />
+            <div class="video-empty" id="video-empty">
+              <p>The camera is off.</p>
+              <span>Start the demo camera to see a live scene and live counts.</span>
+            </div>
+          </div>
+
+          <div class="camera-stats">
+            <div class="mini-stat">
+              <span class="mini-label">Vehicles in view</span>
+              <strong id="live-count">—</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="mini-label">Method</span>
+              <strong id="camera-method" class="small-strong">Not running</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="mini-label">Readings stored</span>
+              <strong id="reading-total">—</strong>
+            </div>
+          </div>
+
+          <div class="camera-controls">
+            <button class="btn btn-primary" id="start-demo">Start demo camera</button>
+            <button class="btn btn-secondary" id="use-webcam">Use webcam</button>
+            <button class="btn btn-ghost" id="stop-camera">Stop</button>
+          </div>
+          <p class="hint camera-note" id="camera-note">
+            The demo camera draws a small junction in memory, so no hardware is needed.
+          </p>
+
+          <div class="divider"></div>
+
+          <form class="manual" id="manual-form">
+            <label for="manual-count">No camera nearby? Type a count you saw.</label>
+            <div class="manual-row">
+              <input type="number" id="manual-count" min="0" max="400" value="20" required />
+              <button class="btn btn-secondary" type="submit">Save reading</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="road-main">
+          <div class="stat-row stat-row-3" id="road-stats"></div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>What the chain expects</h2>
+                <p class="hint" id="prediction-hint">Built from this road's recent readings.</p>
+              </div>
+            </div>
+            <div class="prob-bars" id="prob-bars"></div>
+            <div class="prediction-foot">
+              <div>
+                <span class="mini-label">Most likely next</span>
+                <strong id="next-best">—</strong>
+              </div>
+              <div>
+                <span class="mini-label">Chance of heavy traffic</span>
+                <strong id="heavy-risk">—</strong>
+              </div>
+              <div>
+                <span class="mini-label">Chain test score</span>
+                <strong id="chain-score">—</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Recent readings</h2>
+                <p class="hint">Last 40 counts for this road. Taller bar means more vehicles.</p>
+              </div>
+            </div>
+            <div class="spark" id="reading-spark"></div>
+            <div class="spark-axis" id="spark-axis"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>How levels move</h2>
+                <p class="hint">Each row is the level now. Each column is the level next.</p>
+              </div>
+            </div>
+            <div id="matrix-wrap" class="matrix-wrap"></div>
+            <p class="hint matrix-note">Numbers are probabilities from past readings. A small smoothing value keeps empty cells from reading zero.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACCIDENTS ================= -->
+    <section class="view" id="view-accidents">
+      <header class="page-head">
+        <div>
+          <h1>Accident spots</h1>
+          <p class="sub">Where crashes cluster, and when they happen.</p>
+        </div>
+        <div class="head-actions">
+          <span class="tag" id="accident-source-tag" title="Sample records are made up for the demo and can be deleted on the Data page.">Sample data</span>
+        </div>
+      </header>
+
+      <div class="stat-row" id="accident-stats"></div>
+
+      <div class="accident-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Busiest spots</h2>
+              <p class="hint">A grid cell becomes a hotspot when it holds more accidents than the average cell.</p>
+            </div>
+          </div>
+          <ol class="hotspot-list" id="hotspot-list"></ol>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>By hour of day</h2>
+              <p class="hint">Every record in the database, grouped by hour.</p>
+            </div>
+          </div>
+          <div class="hour-chart" id="hour-chart"></div>
+          <div class="hour-labels" id="hour-labels"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>By severity</h2>
+              <p class="hint">Share of all recorded accidents.</p>
+            </div>
+          </div>
+          <div class="donut-wrap" id="severity-donut"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Most accidents by road</h2>
+              <p class="hint">Top 6 roads in the records.</p>
+            </div>
+          </div>
+          <div class="rank-list" id="road-ranks"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Every hotspot</h2>
+            <p class="hint">Sorted by accident count. Severe means fatal or serious.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="hotspot-table">
+            <thead><tr><th>Spot</th><th>Road</th><th class="num">Accidents</th><th class="num">Severe</th><th class="num">Score</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= METHOD ================= -->
+    <section class="view" id="view-method">
+      <header class="page-head">
+        <div>
+          <h1>How it works</h1>
+          <p class="sub">Three simple steps, each with the numbers shown on screen.</p>
+        </div>
+      </header>
+
+      <div class="method-grid">
+        <article class="card method-card">
+          <span class="step-no">1</span>
+          <h2>Count the vehicles</h2>
+          <p>OpenCV reads a frame and finds vehicle-sized shapes. With YOLO installed, it also names cars, bikes, buses and trucks. A reading is the middle value of the last 30 seconds, so one bad frame does not move the result.</p>
+          <ul class="plain-list">
+            <li>Under 25% of the road's capacity — <strong>Light</strong></li>
+            <li>25% to 55% — <strong>Moderate</strong></li>
+            <li>Above 55% — <strong>Heavy</strong></li>
+          </ul>
+          <div class="method-demo" id="threshold-demo"></div>
+        </article>
+
+        <article class="card method-card">
+          <span class="step-no">2</span>
+          <h2>Guess the next level</h2>
+          <p>Every reading is Light, Moderate or Heavy. The Markov chain counts how often one level followed another in past readings, turns those counts into a probability table, then looks up the row for the current level.</p>
+          <div id="method-matrix" class="matrix-wrap compact"></div>
+          <p class="hint">Each row adds up to 1. Values come from the road you pick below.</p>
+          <label class="select-wrap small">
+            <span>Example road</span>
+            <select id="method-road"></select>
+          </label>
+          <div class="prob-bars small" id="method-probs"></div>
+        </article>
+
+        <article class="card method-card">
+          <span class="step-no">3</span>
+          <h2>Find accident spots</h2>
+          <p>Accidents are grouped into grid cells of about 450 m. A cell is called a hotspot when it holds at least four accidents and either beats the average cell or sits beside another busy cell. The score adds weight for severe crashes and for busy neighbours.</p>
+          <div class="formula">score = count + severe × 0.4 + neighbours × 0.25</div>
+          <p class="hint">This is counting, not prediction. A busy road is not automatically an accident spot, so the two maps stay separate.</p>
+        </article>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>What changed since the last reading</h2>
+            <p class="hint">The chain is tested by hiding one transition at a time, then guessing it back.</p>
+          </div>
+        </div>
+        <div id="method-score" class="score-band"></div>
+        <p class="hint" id="method-score-note"></p>
+      </div>
+    </section>
+
+    <!-- ================= DATA ================= -->
+    <section class="view" id="view-data">
+      <header class="page-head">
+        <div>
+          <h1>Data</h1>
+          <p class="sub">Everything here is stored in one SQLite file on this machine.</p>
+        </div>
+      </header>
+
+      <div class="data-grid">
+        <div class="card">
+          <div class="card-head">
+            <div><h2>What is loaded</h2><p class="hint">Counts from the database.</p></div>
+          </div>
+          <div class="kv" id="data-kv"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Accident file</h2><p class="hint">Upload a CSV with columns lat and lon. Other columns are optional.</p></div>
+          </div>
+          <form id="upload-form" class="upload">
+            <input type="file" id="csv-file" accept=".csv,text/csv" required />
+            <button class="btn btn-primary" type="submit">Upload and replace imports</button>
+          </form>
+          <p class="hint">Use date, severity, road, area, weather or vehicles if you have them. Rows outside Chennai are skipped.</p>
+          <div class="row-buttons">
+            <a class="btn btn-secondary" href="/sample-accidents.csv" download>Download example CSV</a>
+            <button class="btn btn-ghost" id="load-sample">Load sample accidents</button>
+          </div>
+          <p class="import-msg" id="import-msg"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Detection tools</h2><p class="hint">Found in this Python environment.</p></div>
+          </div>
+          <ul class="check-list" id="tool-list"></ul>
+          <p class="hint">Without YOLO the app still counts vehicles with OpenCV motion detection. Install <code>ultralytics</code> to switch on YOLO and ByteTrack.</p>
+          <p class="muted-note">Both detectors work on the machine that runs the server. A browser cannot pass its own camera feed to them.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Reset</h2><p class="hint">Start over with a clean demo.</p></div>
+          </div>
+          <div class="row-buttons wrap">
+            <button class="btn btn-secondary" id="reset-demo">Rebuild demo data</button>
+            <button class="btn btn-ghost" id="clear-readings">Clear readings</button>
+            <button class="btn btn-ghost" id="clear-accidents">Clear accidents</button>
+          </div>
+          <p class="import-msg" id="reset-msg"></p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
