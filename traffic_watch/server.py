@@ -261,7 +261,12 @@ POST_ROUTES = {
     "/api/accidents/clear": ("json", api_clear_accidents),
 }
 
+def api_health(_q) -> tuple:
+    return _json({"ok": True, "app": config.APP_NAME})
+
+
 GET_ROUTES = {
+    "/api/health": api_health,
     "/api/overview": api_overview,
     "/api/segment": api_segment,
     "/api/accidents": api_accidents,
@@ -298,6 +303,8 @@ def _parse_multipart(body: bytes, content_type: str) -> tuple[dict, dict]:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "TrafficWatch/1.0"
+    protocol_version = "HTTP/1.1"   # keep-alive, and proxies are happier
+    head_only = False               # set for HEAD requests
 
     def log_message(self, fmt, *args):  # quieter console
         if os.environ.get("TW_DEBUG"):
@@ -312,9 +319,11 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
+        if self.head_only or self.command == "HEAD" or not body:
+            return
         try:
             self.wfile.write(body)
-        except BrokenPipeError:
+        except (BrokenPipeError, ConnectionResetError):
             pass
 
     def do_GET(self) -> None:  # noqa: N802
@@ -332,6 +341,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(status, body, ctype)
             return
         self._serve_static(path)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        """Health checks and some proxies probe with HEAD before loading a page."""
+        self.head_only = True
+        self.do_GET()
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
@@ -361,6 +375,10 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_static(self, path: str) -> None:
         if path in ("", "/"):
             path = "/index.html"
+        if path == "/favicon.ico":
+            # empty icon answer stops browsers from logging a 404
+            self._send(204, b"", "image/x-icon")
+            return
         path = self.STATIC_ALIASES.get(path, path)
         target = (config.WEB_DIR / path.lstrip("/")).resolve()
         if not str(target).startswith(str(config.WEB_DIR.resolve())) or not target.is_file():

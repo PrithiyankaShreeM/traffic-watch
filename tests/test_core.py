@@ -168,3 +168,18 @@ def test_api_rejects_unknown_road(server):
     with pytest.raises(urllib.error.HTTPError) as err:
         urllib.request.urlopen(req, timeout=10)
     assert err.value.code == 400
+
+
+def test_head_requests_are_supported(server):
+    """Proxies and browsers probe with HEAD before loading the page."""
+    import http.client
+
+    url = server.replace("http://", "")
+    host, port = url.split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=10)
+    conn.request("HEAD", "/")
+    res = conn.getresponse()
+    assert res.status == 200
+    assert res.getheader("Content-Type", "").startswith("text/html")
+    assert int(res.getheader("Content-Length", "0")) > 1000
+    conn.close()
