@@ -389,6 +389,19 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype)
 
 
+class Server(ThreadingHTTPServer):
+    """Threaded server tuned for a browser talking to a preview proxy.
+
+    A browser opens several connections at once (page, CSS, JS, Leaflet, API),
+    so the default backlog of 5 is too small. Worker threads are daemons so a
+    stop request never hangs on an open camera stream.
+    """
+
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+
+
 def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
     seeded = ensure_demo_data()
     if seeded["traffic"] or seeded["accidents"]:
@@ -397,7 +410,13 @@ def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
             f"{seeded['accidents']} sample accidents.",
             flush=True,
         )
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    try:
+        httpd = Server((host, port), Handler)
+    except OSError as exc:
+        raise SystemExit(
+            f"Port {port} is not free ({exc}). Stop the other copy or run "
+            f"with --port <number>."
+        ) from exc
     print(f"Traffic Watch running at http://localhost:{port}", flush=True)
     try:
         httpd.serve_forever()
