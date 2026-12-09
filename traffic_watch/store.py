@@ -170,6 +170,24 @@ def readings(segment_id: str, limit: int = 400) -> list[dict[str, Any]]:
     return rows
 
 
+def export_readings(segment_id: str | None = None, limit: int = 10000) -> list[dict[str, Any]]:
+    """Return readings newest-first for CSV export."""
+    with cursor() as cur:
+        if segment_id:
+            cur.execute(
+                """SELECT * FROM readings WHERE segment_id = ?
+                   ORDER BY ts DESC, id DESC LIMIT ?""",
+                (segment_id, limit),
+            )
+        else:
+            cur.execute(
+                """SELECT * FROM readings
+                   ORDER BY ts DESC, id DESC LIMIT ?""",
+                (limit,),
+            )
+        return [dict(r) for r in cur.fetchall()]
+
+
 def latest_readings() -> dict[str, dict[str, Any]]:
     with cursor() as cur:
         cur.execute(

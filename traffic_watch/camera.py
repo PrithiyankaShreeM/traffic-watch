@@ -18,6 +18,7 @@ import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from . import config, store
@@ -304,6 +305,10 @@ class CameraWorker:
     def start(self) -> None:
         if self.running:
             return
+        if not HAS_CV:
+            self.status = "error"
+            self.error = "OpenCV is not installed on this server."
+            return
         if self.source == "demo":
             self.scene = DemoScene(self.segment_id)
         else:
@@ -391,19 +396,38 @@ class CameraWorker:
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 72])
         return buf.tobytes() if ok else b""
 
-    def _push_reading(self) -> None:
-        if not self.samples:
-            return
-        window = sorted(self.samples)
-        # Median of the window ignores one-off detection spikes.
-        count = int(round(window[len(window) // 2] * getattr(self.counter, "calibration", 1.0)))
+    def _push_reading(self) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+        if self.samples:
+            window = sorted(self.samples)
+            # Median of the window ignores one-off detection spikes.
+            raw = window[len(window) // 2]
+        else:
+            raw = self.detected
+        count = int(round(raw * getattr(self.counter, "calibration", 1.0)))
         source = "camera" if self.source != "demo" else "demo"
-        store.add_reading(self.segment_id, count, source)
+        row = store.add_reading(self.segment_id, count, source)
         from .pipeline import after_reading  # local import avoids a cycle
-        after_reading(self.segment_id)
+        alerts = after_reading(self.segment_id)
+        return row, alerts
+
+    def push_now(self) -> dict[str, Any] | None:
+        """Record a reading immediately from the live camera samples."""
+        if not self.running:
+            return None
+        pushed = self._push_reading()
+        self._last_push = time.time()
+        if not pushed:
+            return None
+        row, alerts = pushed
+        return {"reading": row, "alerts": alerts}
 
     # ---- info for the dashboard
     def info(self) -> dict[str, Any]:
+        est = int(round(self.detected * getattr(self.counter, "calibration", 1.0)))
+        cap = config.SEGMENTS_BY_ID.get(self.segment_id, {}).get("capacity", 24)
+        remaining = None
+        if self.running and self._last_push:
+            remaining = max(0, int(round(config.READING_WINDOW_SECONDS - (time.time() - self._last_push))))
         return {
             "segment_id": self.segment_id,
             "source": self.source,
@@ -411,7 +435,10 @@ class CameraWorker:
             "running": self.running,
             "detected": self.detected,
             "method": self.counter.name,
-            "estimate": int(round(self.detected * getattr(self.counter, "calibration", 1.0))),
+            "estimate": est,
+            "live_level": config.segment_level(est, cap),
+            "next_reading_in": remaining,
+            "video_name": Path(self.video_path).name if self.video_path else None,
             "started_at": self.started_at,
             "error": self.error,
             "confidence": "YOLO" if isinstance(self.counter, YoloCounter) else "OpenCV",

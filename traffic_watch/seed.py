@@ -7,7 +7,7 @@ The readings follow the same time-of-day shape used by the demo camera.
 from __future__ import annotations
 
 import random
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from . import config, store
 from .demo_data import local_now, traffic_shape
@@ -31,7 +31,7 @@ def seed_traffic(days: int = 7, step_minutes: int = 15) -> int:
                 cur.execute(
                     """INSERT INTO readings (segment_id, ts, vehicles, occupancy, level, source)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (seg["id"], t.isoformat(), count, round(occ, 4), level, "history"),
+                    (seg["id"], t.astimezone(timezone.utc).isoformat(), count, round(occ, 4), level, "history"),
                 )
                 written += 1
             t += timedelta(minutes=step_minutes)
@@ -39,7 +39,7 @@ def seed_traffic(days: int = 7, step_minutes: int = 15) -> int:
     alerts = []
     for seg in config.SEGMENTS:
         for k in range(2):
-            ts = (now - timedelta(hours=rng.randint(2, 60))).isoformat()
+            ts = (now - timedelta(hours=rng.randint(2, 60))).astimezone(timezone.utc).isoformat()
             alerts.append({
                 "segment_id": seg["id"], "ts": ts,
                 "kind": rng.choice(["now", "forecast"]), "level": "H",

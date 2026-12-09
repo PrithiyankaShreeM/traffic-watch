@@ -20,11 +20,26 @@
     accidents: null,
     cameraTimer: null,
     stillTimer: null,
+    cameraInfoTimer: null,
+    toastTimer: null,
     alertId: 0,
     map: null,
     layers: { roads: true, cameras: true, hotspots: true },
     layerGroups: {},
+    roadQuery: "",
+    levelFilter: "all",
   };
+
+  function toast(message, accent = false) {
+    const el = $("#toast");
+    if (!el) return;
+    el.textContent = message;
+    el.className = `toast is-open${accent ? " is-accent" : ""}`;
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      el.classList.remove("is-open");
+    }, 3000);
+  }
 
   /* ---------------------------------------------------------- helpers */
   async function api(path, options) {
@@ -175,8 +190,23 @@
     });
 
     // roads table
+    renderRoadsTable();
+
+    drawMap(data);
+  }
+
+  function renderRoadsTable() {
+    const data = state.overview;
+    if (!data) return;
+    const q = state.roadQuery.trim().toLowerCase();
+    const filtered = data.roads.filter((r) => {
+      if (state.levelFilter !== "all" && r.level !== state.levelFilter) return false;
+      if (q && !r.name.toLowerCase().includes(q) && !r.area.toLowerCase().includes(q)) return false;
+      return true;
+    });
     const tbody = $("#roads-table tbody");
-    tbody.innerHTML = data.roads.map((r) => `
+    tbody.innerHTML = filtered.length
+      ? filtered.map((r) => `
       <tr class="clickable" data-road="${r.id}">
         <td>
           <div class="road-name">${escapeHtml(r.name)}</div>
@@ -187,24 +217,22 @@
         <td class="num">${pct(r.prediction.heavy_risk)}</td>
         <td>${timeAgo(r.updated)}</td>
         <td class="num"><button class="row-action" data-camera="${r.id}" title="Open the camera for this road">Camera</button></td>
-      </tr>`).join("");
-    $$("#roads-table tbody tr").forEach((tr) => {
+      </tr>`).join("")
+      : `<tr><td colspan="6" class="empty-note">No roads match your filter.</td></tr>`;
+    $$("#roads-table tbody tr[data-road]").forEach((tr) => {
       tr.addEventListener("click", () => {
         selectRoad(tr.dataset.road);
         setView("road");
       });
     });
     $$("#roads-table [data-camera]").forEach((btn) => {
-      btn.addEventListener("click", (ev) => {
+      btn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         selectRoad(btn.dataset.camera);
         setView("road");
-        const start = $("#start-demo");
-        if (start && !start.disabled) startCamera("demo");
+        await startCamera("demo");
       });
     });
-
-    drawMap(data);
   }
 
   function renderAlerts(alerts) {
@@ -221,13 +249,20 @@
       return true;
     }).slice(0, 6);
     $("#alert-list").innerHTML = unique.map((a) => `
-      <li class="alert-item">
+      <li class="alert-item ${a.segment_id ? "clickable" : ""}" data-road="${escapeHtml(a.segment_id || "")}">
         <span class="alert-kind ${a.kind}">${a.kind === "now" ? "Now" : "Next"}</span>
         <div class="alert-body">
           <div class="alert-msg">${escapeHtml(a.message)}</div>
           <div class="alert-time">${timeAgo(a.ts)}</div>
         </div>
       </li>`).join("");
+    $$("#alert-list .alert-item[data-road]").forEach((item) => {
+      if (!item.dataset.road) return;
+      item.addEventListener("click", () => {
+        selectRoad(item.dataset.road);
+        setView("road");
+      });
+    });
   }
 
   /* ---------------------------------------------------------- map */
@@ -385,6 +420,9 @@
       ? `Starting from ${NAMES[level]} and ${chain.samples} past transitions.`
       : "No history yet. Start a camera or save a reading.";
     $("#next-best").textContent = prediction.next_best_name;
+    const threeEntries = Object.entries(prediction.in_three || {});
+    const threeBest = threeEntries.sort((a, b) => b[1] - a[1])[0];
+    $("#next-three").textContent = threeBest ? `${NAMES[threeBest[0]]} (${pct(threeBest[1])})` : "—";
     $("#heavy-risk").textContent = pct(prediction.heavy_risk);
     $("#chain-score").textContent = accuracy.accuracy == null
       ? "Needs more readings"
@@ -393,13 +431,16 @@
     // reading chart
     const recent = history.slice(-40);
     const max = Math.max(1, ...recent.map((r) => r.vehicles));
+    const avg = recent.length
+      ? Math.round(recent.reduce((s, r) => s + r.vehicles, 0) / recent.length)
+      : 0;
     $("#reading-spark").innerHTML = recent.length
       ? recent.map((r) => `
           <span class="spark-col ${r.level}" style="height:${Math.max(4, (r.vehicles / max) * 100)}%"
                 title="${clock(r.ts)} · ${r.vehicles} vehicles · ${NAMES[r.level]}"></span>`).join("")
       : `<span class="empty-note">No readings saved for this road yet.</span>`;
     $("#spark-axis").innerHTML = recent.length
-      ? `<span>${clock(recent[0].ts)}</span><span>peak ${max} vehicles</span><span>${clock(recent[recent.length - 1].ts)}</span>`
+      ? `<span>${clock(recent[0].ts)}</span><span>avg ${avg} · peak ${max} vehicles</span><span>${clock(recent[recent.length - 1].ts)}</span>`
       : "";
 
     $("#matrix-wrap").innerHTML = matrixHtml(chain);
@@ -450,13 +491,20 @@
     const pill = $("#camera-status");
     const empty = $("#video-empty");
     const img = $("#camera-still");
+    const snapBtn = $("#snapshot-now");
     if (running && mine) {
-      pill.textContent = "Live";
+      const levelName = mine.live_level ? NAMES[mine.live_level] : "";
+      pill.textContent = levelName ? `Live · ${levelName}` : "Live";
       pill.className = "status-pill live";
       empty.classList.add("hide");
       $("#live-count").textContent = mine.estimate != null ? mine.estimate : mine.detected;
       $("#camera-method").textContent = mine.method;
-      $("#start-demo").disabled = true;
+      $("#start-demo").disabled = mine.source === "demo";
+      if (snapBtn) snapBtn.disabled = false;
+      if (mine.next_reading_in != null) {
+        const srcLabel = mine.video_name ? `Video (${mine.video_name})` : mine.source === "webcam" ? "Webcam" : "Demo junction";
+        $("#camera-note").textContent = `${srcLabel} running. Next auto-reading in ${mine.next_reading_in}s.`;
+      }
       startStillPolling();
     } else {
       pill.textContent = mine && mine.status === "error" ? "Needs attention" : "Idle";
@@ -464,23 +512,29 @@
       empty.classList.remove("hide");
       empty.innerHTML = mine && mine.error
         ? `<p>Could not use that camera.</p><span>${escapeHtml(mine.error)}</span>`
-        : `<p>The camera is off.</p><span>Start the demo camera to see a live scene and live counts.</span>`;
+        : `<p>The camera is off.</p><span>Start the demo camera, use a webcam or upload a traffic video.</span>`;
       $("#live-count").textContent = "—";
       $("#camera-method").textContent = "Not running";
       $("#start-demo").disabled = false;
+      if (snapBtn) snapBtn.disabled = true;
       stopStillPolling();
       img.removeAttribute("src");
     }
-    const caps = data.capabilities || {};
     $("#use-webcam").title = "Uses a camera attached to the machine running this app";
   }
 
   function startStillPolling() {
     if (state.stillTimer) return;
     const img = $("#camera-still");
-    const tick = () => { img.src = `/api/camera/still?t=${Date.now()}`; };
+    const tick = () => {
+      if (!state.segmentId) return;
+      img.src = `/api/camera/still?id=${encodeURIComponent(state.segmentId)}&t=${Date.now()}`;
+    };
     tick();
     state.stillTimer = setInterval(tick, 400);
+    state.cameraInfoTimer = state.cameraInfoTimer || setInterval(() => {
+      if (state.view === "road") refreshCameraState();
+    }, 2000);
     state.cameraTimer = state.cameraTimer || setInterval(() => {
       if (state.view === "road") refreshSegment();
     }, 6000);
@@ -488,6 +542,7 @@
 
   function stopStillPolling() {
     if (state.stillTimer) { clearInterval(state.stillTimer); state.stillTimer = null; }
+    if (state.cameraInfoTimer) { clearInterval(state.cameraInfoTimer); state.cameraInfoTimer = null; }
     if (state.cameraTimer) { clearInterval(state.cameraTimer); state.cameraTimer = null; }
   }
 
@@ -557,7 +612,7 @@
 
     $("#hotspot-list").innerHTML = s.hotspots.length
       ? s.hotspots.slice(0, 6).map((h, i) => `
-        <li class="hotspot-item">
+        <li class="hotspot-item clickable" data-lat="${h.lat}" data-lon="${h.lon}" title="View on map">
           <span class="hotspot-rank">${String(i + 1).padStart(2, "0")}</span>
           <div>
             <div class="hotspot-name">${escapeHtml(h.areas[0] ? h.areas[0][0] : `${h.lat.toFixed(3)}, ${h.lon.toFixed(3)}`)}</div>
@@ -567,6 +622,14 @@
           <span class="hotspot-bar"><i style="width:${Math.round(h.intensity * 100)}%"></i></span>
         </li>`).join("")
       : `<li class="empty-note">No hotspots yet. Import accident records on the Data page.</li>`;
+    $$("#hotspot-list [data-lat]").forEach((item) => {
+      item.addEventListener("click", () => {
+        const lat = Number(item.dataset.lat);
+        const lon = Number(item.dataset.lon);
+        setView("overview");
+        setTimeout(() => state.map && state.map.setView([lat, lon], 15), 90);
+      });
+    });
 
     const hourMax = Math.max(1, ...(s.by_hour || []).map((h) => h.count));
     $("#hour-chart").innerHTML = (s.by_hour || []).map((h) => `
@@ -578,6 +641,8 @@
 
     renderDonut(severity, s.total);
     renderRanks(s.by_road || []);
+    renderWeatherRanks(s.by_weather || []);
+    renderMonthChart(s.by_month || []);
 
     $("#hotspot-table tbody").innerHTML = s.hotspots.length
       ? s.hotspots.map((h) => `
@@ -642,6 +707,38 @@
       : `<li class="empty-note">No records yet.</li>`;
   }
 
+  function renderWeatherRanks(items) {
+    const el = $("#weather-ranks");
+    if (!el) return;
+    const max = Math.max(1, ...items.map((w) => w.count));
+    el.innerHTML = items.length
+      ? items.map((w, i) => `
+        <li class="rank-row">
+          <span class="rank-name">${escapeHtml(w.weather)}</span>
+          <span class="rank-value">${w.count}</span>
+          <span class="rank-track"><i class="rank-fill ${i === 0 ? "top" : ""}" style="width:${(w.count / max) * 100}%"></i></span>
+        </li>`).join("")
+      : `<li class="empty-note">No weather data yet.</li>`;
+  }
+
+  function renderMonthChart(months) {
+    const chart = $("#month-chart");
+    const labels = $("#month-labels");
+    if (!chart || !labels) return;
+    const slice = months.slice(-12);
+    if (!slice.length) {
+      chart.innerHTML = `<span class="empty-note">No monthly records yet.</span>`;
+      labels.innerHTML = "";
+      return;
+    }
+    const max = Math.max(1, ...slice.map((m) => m.count));
+    chart.innerHTML = slice.map((m) => `
+      <span class="month-col" title="${m.month} · ${m.count} accidents">
+        <span class="month-bar ${m.count >= max * 0.85 ? "peak" : ""}" style="height:${Math.max(4, (m.count / max) * 100)}%"></span>
+      </span>`).join("");
+    labels.innerHTML = slice.map((m) => `<span>${m.month.slice(5)}</span>`).join("");
+  }
+
   /* ---------------------------------------------------------- method */
   async function refreshMethod() {
     const id = $("#method-road").value || state.segmentId;
@@ -651,6 +748,7 @@
       const chain = data.chain;
       const pred = data.prediction;
       state.segmentId = state.segmentId || id;
+      renderThresholdDemo(data.segment);
       $("#method-matrix").innerHTML = matrixHtml(chain, true);
       $("#method-probs").innerHTML = ["L", "M", "H"].map((s) => `
         <div class="prob-row">
@@ -707,13 +805,25 @@
     const options = roads
       .map((r) => `<option value="${r.id}">${escapeHtml(r.name)}</option>`)
       .join("");
-    ["#road-select", "#method-road"].forEach((sel) => {
+    ["#road-select", "#method-road", "#acc-road"].forEach((sel) => {
       const el = $(sel);
       if (el && !el.options.length) {
         el.innerHTML = options;
         if (state.segmentId) el.value = state.segmentId;
       }
     });
+    syncAccidentFormRoad();
+  }
+
+  function syncAccidentFormRoad() {
+    const sel = $("#acc-road");
+    if (!sel || !state.overview) return;
+    const road = state.overview.roads.find((r) => r.id === sel.value) || state.overview.roads[0];
+    if (!road) return;
+    const mid = road.camera_point || road.coords[Math.floor(road.coords.length / 2)];
+    $("#acc-area").value = road.area || "";
+    $("#acc-lat").value = mid[0].toFixed(4);
+    $("#acc-lon").value = mid[1].toFixed(4);
   }
 
   function wire() {
@@ -721,9 +831,29 @@
       btn.addEventListener("click", () => setView(btn.dataset.view))
     );
 
-    $("#refresh-overview").addEventListener("click", refreshOverview);
+    $("#refresh-overview").addEventListener("click", () => {
+      refreshOverview();
+      toast("Overview refreshed");
+    });
 
-    $$("#map-toggles .chip").forEach((chip) => {
+    $("#fit-map").addEventListener("click", () => {
+      if (state.map) state.map.setView([13.045, 80.235], 12);
+    });
+
+    $("#road-search").addEventListener("input", (e) => {
+      state.roadQuery = e.target.value;
+      renderRoadsTable();
+    });
+
+    $$("#level-filter .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.levelFilter = chip.dataset.level;
+        $$("#level-filter .chip").forEach((c) => c.classList.toggle("is-on", c === chip));
+        renderRoadsTable();
+      });
+    });
+
+    $$("#map-toggles .chip[data-layer]").forEach((chip) => {
       chip.addEventListener("click", () => {
         const key = chip.dataset.layer;
         state.layers[key] = !state.layers[key];
@@ -746,15 +876,76 @@
     $("#use-webcam").addEventListener("click", () => startCamera("webcam"));
     $("#stop-camera").addEventListener("click", stopCamera);
 
+    $("#snapshot-now").addEventListener("click", async () => {
+      try {
+        await postJson("/api/camera/snapshot", { id: state.segmentId });
+        toast("Reading saved from live camera", true);
+        await refreshSegment();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+
+    $("#video-upload").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const body = new FormData();
+      body.append("segment_id", state.segmentId);
+      body.append("file", file);
+      $("#camera-note").textContent = `Uploading ${file.name}…`;
+      try {
+        await api("/api/camera/upload", { method: "POST", body });
+        toast(`Video started: ${file.name}`, true);
+        await refreshCameraState();
+      } catch (err) {
+        $("#camera-note").textContent = err.message;
+        toast(err.message);
+      } finally {
+        e.target.value = "";
+      }
+    });
+
     $("#manual-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const value = Number($("#manual-count").value);
       try {
         await postJson("/api/reading", { segment_id: state.segmentId, vehicles: value });
         $("#camera-note").textContent = "Reading saved. The chain has been updated.";
+        toast("Manual reading saved", true);
         await refreshSegment();
       } catch (err) {
         $("#camera-note").textContent = err.message;
+        toast(err.message);
+      }
+    });
+
+    $("#toggle-log-accident").addEventListener("click", () => {
+      $("#log-accident-card").classList.toggle("is-hidden");
+      syncAccidentFormRoad();
+    });
+    $("#close-log-accident").addEventListener("click", () => {
+      $("#log-accident-card").classList.add("is-hidden");
+    });
+    $("#acc-road").addEventListener("change", syncAccidentFormRoad);
+    $("#accident-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const sel = $("#acc-road");
+      const roadName = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : "";
+      try {
+        await postJson("/api/accidents/add", {
+          road: roadName,
+          area: $("#acc-area").value,
+          severity: $("#acc-severity").value,
+          weather: $("#acc-weather").value,
+          vehicles: Number($("#acc-vehicles").value),
+          lat: Number($("#acc-lat").value),
+          lon: Number($("#acc-lon").value),
+        });
+        $("#log-accident-card").classList.add("is-hidden");
+        toast("Accident record saved", true);
+        await refreshAccidents();
+      } catch (err) {
+        toast(err.message);
       }
     });
 
@@ -806,20 +997,24 @@
     });
 
     $("#clear-readings").addEventListener("click", async () => {
+      if (!confirm("Clear all traffic readings and alerts? You can rebuild demo data anytime.")) return;
       try {
         await postJson("/api/clear-readings");
         $("#reset-msg").textContent = "Traffic readings cleared.";
         $("#reset-msg").className = "import-msg";
+        toast("Traffic readings cleared");
         await refreshSegment();
         refreshData();
       } catch (err) { console.error(err); }
     });
 
     $("#clear-accidents").addEventListener("click", async () => {
+      if (!confirm("Clear all accident records? You can load sample records or import a CSV anytime.")) return;
       try {
         await postJson("/api/accidents/clear");
         $("#reset-msg").textContent = "Accident records cleared.";
         $("#reset-msg").className = "import-msg";
+        toast("Accident records cleared");
         refreshData();
       } catch (err) { console.error(err); }
     });

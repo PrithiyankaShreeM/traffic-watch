@@ -86,6 +86,7 @@
               <button class="chip is-on" data-layer="roads">Traffic</button>
               <button class="chip is-on" data-layer="cameras">Cameras</button>
               <button class="chip is-on" data-layer="hotspots">Accidents</button>
+              <button class="chip" id="fit-map" type="button" title="Reset map view to all roads">Reset zoom</button>
             </div>
           </div>
           <div id="map" class="map"></div>
@@ -126,6 +127,15 @@
           <div>
             <h2>Every road</h2>
             <p class="hint">Click a road to open its camera and prediction.</p>
+          </div>
+          <div class="table-tools">
+            <input type="search" id="road-search" class="search-input" placeholder="Search road or area…" aria-label="Search roads" />
+            <div class="toggles" id="level-filter">
+              <button class="chip is-on" data-level="all" type="button">All</button>
+              <button class="chip" data-level="L" type="button">Light</button>
+              <button class="chip" data-level="M" type="button">Moderate</button>
+              <button class="chip" data-level="H" type="button">Heavy</button>
+            </div>
           </div>
         </div>
         <div class="table-wrap">
@@ -191,9 +201,14 @@
           </div>
 
           <div class="camera-controls">
-            <button class="btn btn-primary" id="start-demo">Start demo camera</button>
-            <button class="btn btn-secondary" id="use-webcam">Use webcam</button>
-            <button class="btn btn-ghost" id="stop-camera">Stop</button>
+            <button class="btn btn-primary" id="start-demo" type="button">Start demo camera</button>
+            <button class="btn btn-secondary" id="use-webcam" type="button">Use webcam</button>
+            <label class="btn btn-secondary file-btn" for="video-upload">
+              Upload video
+              <input type="file" id="video-upload" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" hidden />
+            </label>
+            <button class="btn btn-ghost" id="snapshot-now" type="button" disabled>Save reading now</button>
+            <button class="btn btn-ghost" id="stop-camera" type="button">Stop</button>
           </div>
           <p class="hint camera-note" id="camera-note">
             The demo camera draws a small junction in memory, so no hardware is needed.
@@ -225,6 +240,10 @@
               <div>
                 <span class="mini-label">Most likely next</span>
                 <strong id="next-best">—</strong>
+              </div>
+              <div>
+                <span class="mini-label">In 3 readings</span>
+                <strong id="next-three">—</strong>
               </div>
               <div>
                 <span class="mini-label">Chance of heavy traffic</span>
@@ -271,8 +290,61 @@
         </div>
         <div class="head-actions">
           <span class="tag" id="accident-source-tag" title="Sample records are made up for the demo and can be deleted on the Data page.">Sample data</span>
+          <button class="btn btn-primary" id="toggle-log-accident" type="button">+ Log accident</button>
         </div>
       </header>
+
+      <div class="card log-accident-card is-hidden" id="log-accident-card">
+        <div class="card-head tight">
+          <div>
+            <h2>Log an accident record</h2>
+            <p class="hint">Pick a road to pre-fill coordinates, or enter exact Chennai coordinates.</p>
+          </div>
+          <button class="btn btn-ghost" id="close-log-accident" type="button">Close</button>
+        </div>
+        <form id="accident-form" class="accident-form">
+          <label>
+            <span>Road</span>
+            <select id="acc-road"></select>
+          </label>
+          <label>
+            <span>Area</span>
+            <input type="text" id="acc-area" placeholder="e.g. Guindy" />
+          </label>
+          <label>
+            <span>Severity</span>
+            <select id="acc-severity">
+              <option value="Minor">Minor</option>
+              <option value="Serious">Serious</option>
+              <option value="Fatal">Fatal</option>
+            </select>
+          </label>
+          <label>
+            <span>Weather</span>
+            <select id="acc-weather">
+              <option value="Clear">Clear</option>
+              <option value="Rain">Rain</option>
+              <option value="Overcast">Overcast</option>
+              <option value="Fog">Fog</option>
+            </select>
+          </label>
+          <label>
+            <span>Vehicles involved</span>
+            <input type="number" id="acc-vehicles" min="1" max="20" value="2" required />
+          </label>
+          <label>
+            <span>Latitude</span>
+            <input type="number" id="acc-lat" step="0.0001" min="12.4" max="13.5" required />
+          </label>
+          <label>
+            <span>Longitude</span>
+            <input type="number" id="acc-lon" step="0.0001" min="79.7" max="80.6" required />
+          </label>
+          <div class="accident-form-actions">
+            <button class="btn btn-primary" type="submit">Save record</button>
+          </div>
+        </form>
+      </div>
 
       <div class="stat-row" id="accident-stats"></div>
 
@@ -316,6 +388,27 @@
             </div>
           </div>
           <div class="rank-list" id="road-ranks"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>By weather</h2>
+              <p class="hint">Conditions recorded at crash time.</p>
+            </div>
+          </div>
+          <div class="rank-list" id="weather-ranks"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>By month</h2>
+              <p class="hint">Monthly crash trend across stored records.</p>
+            </div>
+          </div>
+          <div class="month-chart" id="month-chart"></div>
+          <div class="month-labels" id="month-labels"></div>
         </div>
       </div>
 
@@ -406,6 +499,10 @@
             <div><h2>What is loaded</h2><p class="hint">Counts from the database.</p></div>
           </div>
           <div class="kv" id="data-kv"></div>
+          <div class="row-buttons">
+            <a class="btn btn-secondary" href="/api/export/readings" download>Export readings CSV</a>
+            <a class="btn btn-secondary" href="/api/export/accidents" download>Export accidents CSV</a>
+          </div>
         </div>
 
         <div class="card">
@@ -450,6 +547,7 @@
   </main>
 </div>
 
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/vendor/leaflet/leaflet.js"></script>
 <script src="/app.js"></script>
 </body>

@@ -182,4 +182,127 @@ def test_head_requests_are_supported(server):
     assert res.status == 200
     assert res.getheader("Content-Type", "").startswith("text/html")
     assert int(res.getheader("Content-Length", "0")) > 1000
+    assert res.read() == b""
+    # A subsequent GET on the same keep-alive connection must return the body.
+    conn.request("GET", "/")
+    res2 = conn.getresponse()
+    assert res2.status == 200
+    assert len(res2.read()) > 1000
     conn.close()
+
+
+def test_seeded_and_manual_readings_stay_in_chronological_order(fresh_db):
+    from traffic_watch.seed import seed_traffic
+
+    seed_traffic(days=1, step_minutes=60)
+    added = store.add_reading("anna-salai", 25, "manual")
+    rows = store.readings("anna-salai", limit=200)
+    assert rows[-1]["id"] == added["id"]
+    assert rows[-1]["source"] == "manual"
+
+
+def test_camera_demo_still_snapshot_and_export(server):
+    import time
+
+    def _post(path, payload):
+        req = urllib.request.Request(
+            server + path,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as res:
+            return json.loads(res.read())
+
+    started = _post("/api/camera/start", {"id": "anna-salai", "source": "demo"})
+    assert started["ok"] is True
+    try:
+        # Wait briefly for DemoScene + OpenCV to produce a JPEG frame
+        jpeg = b""
+        for _ in range(25):
+            with urllib.request.urlopen(server + "/api/camera/still?id=anna-salai", timeout=10) as res:
+                if res.status == 200:
+                    jpeg = res.read()
+                    if jpeg:
+                        break
+            time.sleep(0.15)
+        assert jpeg.startswith(b"\xff\xd8")
+
+        # Another road without a camera must return 204
+        with urllib.request.urlopen(server + "/api/camera/still?id=gst-road", timeout=10) as res_other:
+            assert res_other.status == 204
+
+        snap = _post("/api/camera/snapshot", {"id": "anna-salai"})
+        assert snap["ok"] is True
+        assert snap["reading"]["segment_id"] == "anna-salai"
+    finally:
+        _post("/api/camera/stop", {"id": "anna-salai"})
+
+    with urllib.request.urlopen(server + "/api/export/readings?id=anna-salai", timeout=10) as res:
+        csv_text = res.read().decode("utf-8")
+        assert "segment_id,ts,vehicles,occupancy,level,source" in csv_text
+        assert "anna-salai" in csv_text
+
+
+def test_accident_add_and_export(server):
+    req = urllib.request.Request(
+        server + "/api/accidents/add",
+        data=json.dumps({
+            "lat": 13.0102, "lon": 80.2205, "severity": "Serious",
+            "road": "GST Road", "area": "Guindy", "vehicles": 3, "weather": "Rain",
+        }).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as res:
+        assert json.loads(res.read())["ok"] is True
+
+    with urllib.request.urlopen(server + "/api/export/accidents", timeout=10) as res:
+        csv_text = res.read().decode("utf-8")
+        assert "lat,lon,severity,road,area" in csv_text
+        assert "Guindy" in csv_text
+
+
+def test_video_upload_endpoint(server, tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+
+    video_path = tmp_path / "sample.avi"
+    writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+    for i in range(10):
+        frame = np.full((240, 320, 3), 80, dtype=np.uint8)
+        cv2.rectangle(frame, (20 + i * 20, 100), (70 + i * 20, 130), (230, 230, 230), -1)
+        writer.write(frame)
+    writer.release()
+
+    boundary = "----TrafficWatchTestBoundary"
+    video_bytes = video_path.read_bytes()
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="segment_id"\r\n\r\ngst-road\r\n'
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="sample.avi"\r\n'
+        f"Content-Type: video/x-msvideo\r\n\r\n"
+    ).encode() + video_bytes + f"\r\n--{boundary}--\r\n".encode()
+
+    req = urllib.request.Request(
+        server + "/api/camera/upload",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as res:
+            data = json.loads(res.read())
+            assert data["ok"] is True
+            assert data["worker"]["source"] == "video"
+    finally:
+        stop_req = urllib.request.Request(
+            server + "/api/camera/stop",
+            data=json.dumps({"id": "gst-road"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(stop_req, timeout=10).close()
